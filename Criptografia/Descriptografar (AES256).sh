@@ -1,5 +1,11 @@
 #!/bin/bash
 
+# --- compatibilidade Luciole: os caminhos chegam como argumentos ---
+if [ "$#" -gt 0 ] && [ -z "${NAUTILUS_SCRIPT_SELECTED_FILE_PATHS:-}" ]; then
+    NAUTILUS_SCRIPT_SELECTED_FILE_PATHS="$(printf '%s\n' "$@")"
+    export NAUTILUS_SCRIPT_SELECTED_FILE_PATHS
+fi
+
 # Lê os arquivos selecionados no Nautilus
 readarray -t FILENAME <<< "$(echo -e "$NAUTILUS_SCRIPT_SELECTED_FILE_PATHS" | sed -e 's/\r//g')"
 

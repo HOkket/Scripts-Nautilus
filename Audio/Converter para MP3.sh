@@ -1,5 +1,11 @@
 #!/bin/bash
 
+# --- compatibilidade Luciole: os caminhos chegam como argumentos ---
+if [ "$#" -gt 0 ] && [ -z "${NAUTILUS_SCRIPT_SELECTED_FILE_PATHS:-}" ]; then
+    NAUTILUS_SCRIPT_SELECTED_FILE_PATHS="$(printf '%s\n' "$@")"
+    export NAUTILUS_SCRIPT_SELECTED_FILE_PATHS
+fi
+
 readarray FILENAME <<< "$(echo -e "$NAUTILUS_SCRIPT_SELECTED_FILE_PATHS" | sed -e 's/\r//g')"
 
 for file in "${FILENAME[@]}"; do
@@ -13,7 +19,7 @@ for file in "${FILENAME[@]}"; do
         while read -r line; do
             if [[ $line =~ time=([0-9:.]+) ]]; then
                 current_time=$(echo "${BASH_REMATCH[1]}" | awk -F: '{ print ($1 * 3600) + ($2 * 60) + $3 }')
-                progress=$(( (current_time * 100) / duration ))
+                progress=$(awk -v c="$current_time" -v d="$duration" 'BEGIN { if (d > 0) printf "%d", (c * 100) / d; else print 0 }')
                 echo "$progress" #Captura a duração da converção
             fi
         done | zenity --progress \

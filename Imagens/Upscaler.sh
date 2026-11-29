@@ -1,8 +1,25 @@
 #!/bin/bash
 
+# --- compatibilidade Luciole: os caminhos chegam como argumentos ---
+if [ "$#" -gt 0 ] && [ -z "${NAUTILUS_SCRIPT_SELECTED_FILE_PATHS:-}" ]; then
+    NAUTILUS_SCRIPT_SELECTED_FILE_PATHS="$(printf '%s\n' "$@")"
+    export NAUTILUS_SCRIPT_SELECTED_FILE_PATHS
+fi
+
 # Captura os arquivos selecionados no Nautilus (separados por quebra de linha)
 # O readarray -t remove automaticamente a quebra de linha de cada item
 readarray -t FILES <<<"$NAUTILUS_SCRIPT_SELECTED_FILE_PATHS"
+
+# O binário pode estar em ~/.local/bin (fora do PATH de alguns lançadores)
+export PATH="$HOME/.local/bin:$PATH"
+
+# Verifica a dependência antes de processar
+if ! command -v upscale >/dev/null 2>&1; then
+    zenity --error \
+        --title="❌ Upscaler ❌" \
+        --text="O comando 'upscale' não foi encontrado.\nNo repositório Scripts-Nautilus, rode:\n./instal.sh --deps completo"
+    exit 1
+fi
 
 # Variáveis para controle de sucesso/erro
 success_count=0
@@ -21,12 +38,22 @@ for file in "${FILES[@]}"; do
     # Verifica se o arquivo selecionado existe e é uma imagem
     if [ -f "$file" ] && file --mime-type "$file" | grep -qE 'image/'; then
 
-        # Correção do comando de upscale (removida a palavra "imagem" duplicada)
-        # Ajuste o nome do comando se a sua ferramenta CLI tiver outro nome (ex: upscale-cli)
-        upscale image -i "$file" -o "${file%.*}-upscaling.jpg" -a realesrgan -m normal -s 4 -q 3
+        # Mantém a extensão de origem: imagens com transparência (alfa) precisam
+        # continuar em PNG, e o upscale troca .jpg por .png nesse caso.
+        ext="${file##*.}"
+        ext="${ext,,}"
+        case "$ext" in
+            png|jpg|jpeg|webp|bmp|tif|tiff) ;;
+            *) ext="png" ;;
+        esac
+        saida="${file%.*}-upscaling.$ext"
 
-        # Incrementa o contador de sucesso
-        ((success_count++))
+        # O adaptador realesrgan faz upscale fixo de 4x
+        if upscale image -i "$file" -o "$saida" -a realesrgan -m normal -s 4 -q 3; then
+            ((success_count++))
+        else
+            ((error_count++))
+        fi
     else
         # Incrementa o contador de erro se não for uma imagem válida
         ((error_count++))

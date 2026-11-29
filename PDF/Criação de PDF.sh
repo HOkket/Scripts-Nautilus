@@ -1,5 +1,22 @@
 #!/bin/bash
 
+# --- compatibilidade Luciole: os caminhos chegam como argumentos ---
+if [ "$#" -gt 0 ] && [ -z "${NAUTILUS_SCRIPT_SELECTED_FILE_PATHS:-}" ]; then
+    NAUTILUS_SCRIPT_SELECTED_FILE_PATHS="$(printf '%s\n' "$@")"
+    export NAUTILUS_SCRIPT_SELECTED_FILE_PATHS
+fi
+
+# ImageMagick 7 expõe o comando "magick"; a série 6 expõe "convert"
+if command -v magick >/dev/null 2>&1; then
+    MAGICK=magick
+elif command -v convert >/dev/null 2>&1; then
+    MAGICK=convert
+else
+    zenity --error --title="Erro" \
+        --text="ImageMagick não encontrado. Instale o pacote 'imagemagick' e tente novamente."
+    exit 1
+fi
+
 # 1. Captura os caminhos dos arquivos selecionados
 # O Nautilus entrega os caminhos separados por quebras de linha
 IFS=$'\n' read -rd '' -a FILES <<< "$NAUTILUS_SCRIPT_SELECTED_FILE_PATHS"
@@ -27,7 +44,7 @@ done
 # 4. Verifica se existem imagens válidas e converte tudo de uma vez
 if [ ${#VALID_IMAGES[@]} -gt 0 ]; then
     # O comando convert do ImageMagick aceita múltiplos arquivos de entrada
-    convert "${VALID_IMAGES[@]}" "$NOME_PDF.pdf"
+    "$MAGICK" "${VALID_IMAGES[@]}" "$NOME_PDF.pdf"
     
     zenity --info \
         --title="✅ Conversor ✅" \

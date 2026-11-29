@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+# --- compatibilidade Luciole: os caminhos chegam como argumentos ---
+import os as _os, sys as _sys
+if len(_sys.argv) > 1 and not _os.environ.get("NAUTILUS_SCRIPT_SELECTED_FILE_PATHS"):
+    _os.environ["NAUTILUS_SCRIPT_SELECTED_FILE_PATHS"] = "\n".join(_sys.argv[1:])
 import os
 import subprocess
 from PIL import Image

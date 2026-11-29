@@ -1,103 +1,119 @@
-#!/home/mateusferreira/Documentos/my_rembg/venv/bin/python3
-# Na primeira linha deve ser definido o caminho do interpretador Python do seu ambiente virtual
+#!/usr/bin/env python3
+
+# --- compatibilidade Luciole: os caminhos chegam como argumentos ---
+import os as _os, sys as _sys
+if len(_sys.argv) > 1 and not _os.environ.get("NAUTILUS_SCRIPT_SELECTED_FILE_PATHS"):
+    _os.environ["NAUTILUS_SCRIPT_SELECTED_FILE_PATHS"] = "\n".join(_sys.argv[1:])
+
 # Programa para tratamento de arquivos de assinatura
+# Remove o fundo (rembg / modelo isnet-general-use) e converte para preto e branco
+# transparente usando o ImageMagick 7 ("magick").
+# Dependências: venv em ~/.local/share/luciole/venvs/rembg  +  imagemagick
 
 import os
+import shutil
 import subprocess
-from plyer import notification
-from rembg import remove, new_session
+import sys
 
 
 def enviar_notificacao(titulo, mensagem="Cartorio..."):
     """Envia uma notificação visual para o sistema desktop."""
-    try:
-        # Correção: Adicionado o parêntese de fechamento no final da função notify
-        notification.notify(
-            title=titulo, message=mensagem, app_name="Cartorio", timeout=5
+    if shutil.which("notify-send"):
+        subprocess.run(
+            ["notify-send", "--app-name", "Cartorio", "--expire-time", "5000", titulo, mensagem],
+            check=False,
         )
-    except Exception as e:
-        # Em vez de apenas passar, avisa no terminal se houver erro (ajuda a descobrir se falta o libnotify no Linux)
-        print(f"Erro ao enviar notificação: {e}")
+    else:
+        print(f"{titulo}: {mensagem}", file=sys.stderr)
+
+
+def arquivos_selecionados():
+    """Caminhos vindos do gerenciador de arquivos (Nautilus ou Luciole)."""
+    bruto = os.environ.get("NAUTILUS_SCRIPT_SELECTED_FILE_PATHS", "")
+    if not bruto.strip():
+        bruto = "\n".join(sys.argv[1:])
+    return [caminho for caminho in bruto.strip().split("\n") if caminho.strip()]
 
 
 def main():
-    # 1. ESCOLHA SEU MODELO AQUI
-    NOME_DO_MODELO = "isnet-general-use"
+    # 1. Modelo do rembg (pode ser trocado por variável de ambiente)
+    nome_do_modelo = os.environ.get("REMBG_MODEL", "isnet-general-use")
 
-    # 2. Inicializa a sessão com o modelo escolhido ANTES do laço for
+    # 2. Carrega a sessão de IA uma única vez (CPU; o venv não tem CUDA)
     try:
-        sessao_ia = new_session(NOME_DO_MODELO, providers=["CUDAExecutionProvider"])
-    except Exception as e:
+        from rembg import new_session, remove
+        sessao_ia = new_session(nome_do_modelo)
+    except Exception as erro:
         enviar_notificacao(
-            "Erro no Script", f"Não foi possível carregar o modelo {NOME_DO_MODELO}"
+            "Erro no Script", f"Não foi possível carregar o modelo {nome_do_modelo}: {erro}"
         )
-        return
+        return 1
 
-    # 3. Captura a string com os caminhos dos arquivos do Nautilus
-    arquivos_string = os.environ.get("NAUTILUS_SCRIPT_SELECTED_FILE_PATHS", "")
-    lista_arquivos = arquivos_string.strip().split("\n")
-
-    if not lista_arquivos or lista_arquivos == [""]:
+    # 3. Captura os arquivos selecionados
+    lista_arquivos = arquivos_selecionados()
+    if not lista_arquivos:
         enviar_notificacao("Assinaturas", "Nenhum arquivo selecionado.")
-        return
+        return 1
+
+    # ImageMagick 7 usa "magick"; a série 6 usa "convert"
+    magick = shutil.which("magick") or shutil.which("convert")
+    if not magick:
+        enviar_notificacao("Erro no Script", "ImageMagick não encontrado. Instale o pacote 'imagemagick'.")
+        return 1
 
     sucessos = 0
-
-    arquivos_string = os.environ.get("NAUTILUS_SCRIPT_SELECTED_FILE_PATHS", "")
-    lista_arquivos = arquivos_string.strip().split("\n")
+    falhas = 0
 
     # 4. Processa cada arquivo selecionado
     for caminho in lista_arquivos:
-        if not caminho.strip():
+        if not os.path.isfile(caminho):
             continue
 
-        if os.path.isfile(caminho):
-            try:
-                # Gera o nome de saída no formato: "nome_original-modificado.png"
-                nome_base, _ = os.path.splitext(caminho)
-                caminho_saida = f"{nome_base}-modificado.png"
+        nome_base, _ = os.path.splitext(caminho)
+        caminho_saida = f"{nome_base}-modificado.png"
 
-                # 1º Passo: Lemos o original e removemos o fundo com rembg
-                with open(caminho, "rb") as i:
-                    input_data = i.read()
+        try:
+            # 4.1 Remove o fundo com o rembg
+            with open(caminho, "rb") as origem:
+                dados = origem.read()
+            with open(caminho_saida, "wb") as saida:
+                saida.write(remove(dados, session=sessao_ia))
 
-                output_data = remove(input_data, session=sessao_ia)
+            # 4.2 ImageMagick: fundo branco -> transparente, recorte e preto e branco
+            subprocess.run(
+                [
+                    magick,
+                    caminho_saida,
+                    "-transparent",
+                    "white",
+                    "-trim",
+                    "+repage",
+                    "-modulate",
+                    "0,0,100",
+                    caminho_saida,
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            sucessos += 1
+        except subprocess.CalledProcessError as erro:
+            detalhe = (erro.stderr or b"")
+            if isinstance(detalhe, bytes):
+                detalhe = detalhe.decode("utf-8", "replace")
+            enviar_notificacao("Erro ao processar", f"{os.path.basename(caminho)}: {detalhe[:300]}")
+            falhas += 1
+        except Exception:
+            enviar_notificacao("Erro no Script", f"Falha ao processar: {os.path.basename(caminho)}")
+            falhas += 1
 
-                # Gravamos o resultado do rembg diretamente no arquivo final
-                with open(caminho_saida, "wb") as o:
-                    o.write(output_data)
-
-                # 2º Passo: Chamamos o ImageMagick para tratar as cores (Preto e Branco)
-                subprocess.run(
-                    [
-                        "magick",
-                        caminho_saida,
-                        "-transparent",
-                        "white",
-                        "-trim",
-                        "+repage",
-                        "-modulate",
-                        "0,0,100",
-                        caminho_saida,
-                    ],
-                    check=True,
-                    capture_output=True,
-                    text=True,
-                )
-
-                sucessos += 1
-            except subprocess.CalledProcessError as e:
-                enviar_notificacao(f"Erro no ImageMagick: {e.stderr}")
-            except FileNotFoundError:
-                enviar_notificacao(
-                    "Erro: O comando 'magick' não foi encontrado no sistema. Verifique a instalação."
-                )
-            except Exception as e:
-                enviar_notificacao(
-                    "Erro no Script", f"Falha ao processar: {os.path.basename(caminho)}"
-                )
+    if sucessos:
+        enviar_notificacao("Cartorio", f"{sucessos} assinatura(s) processada(s).")
+    if falhas:
+        enviar_notificacao("Cartorio", f"{falhas} arquivo(s) com falha.")
+    return 0 if sucessos or not falhas else 1
 
 
 if __name__ == "__main__":
     enviar_notificacao("Cartorio", "Processamento iniciado...")
-    main()
+    sys.exit(main())
