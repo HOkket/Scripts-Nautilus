@@ -5,10 +5,33 @@ import os as _os, sys as _sys
 if len(_sys.argv) > 1 and not _os.environ.get("NAUTILUS_SCRIPT_SELECTED_FILE_PATHS"):
     _os.environ["NAUTILUS_SCRIPT_SELECTED_FILE_PATHS"] = "\n".join(_sys.argv[1:])
 
+# --- garante um interpretador que tenha o rembg instalado ---
+# Se o gerenciador ignorar o shebang e rodar com o python3 do sistema
+# (sem o rembg), reexecuta o script com o venv correto.
+# Evita o erro "Não foi possível carregar o modelo isnet-general-use:
+# No module named 'rembg'".
+try:
+    import rembg as _rembg_chk  # noqa: F401
+except ImportError:
+    _xdg = _os.environ.get("XDG_DATA_HOME", _os.path.expanduser("~/.local/share"))
+    _candidatos = [
+        _os.path.join(_xdg, "luciole/venvs/rembg/bin/python"),
+        _os.path.join(_xdg, "scripts-nautilus/rembg-venv/bin/python"),
+        _os.path.expanduser("~/Documentos/my_rembg/venv/bin/python"),
+    ]
+    for _python in _candidatos:
+        if _os.path.isfile(_python):
+            _os.execv(_python, [_python, _os.path.abspath(__file__)] + _sys.argv[1:])
+    print(
+        "rembg não encontrado: nenhum venv válido em " + ", ".join(_candidatos),
+        file=_sys.stderr,
+    )
+    raise SystemExit(1)
+
 # Programa para tratamento de arquivos de assinatura
 # Remove o fundo (rembg / modelo isnet-general-use) e converte para preto e branco
 # transparente usando o ImageMagick 7 ("magick").
-# Dependências: venv em ~/.local/share/luciole/venvs/rembg  +  imagemagick
+# Dependências: venv com rembg (instalado pelo instal.sh)  +  imagemagick
 
 import os
 import shutil
